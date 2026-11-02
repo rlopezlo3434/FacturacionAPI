@@ -906,7 +906,9 @@ body {{
 
         private string GenerarFacturaCabecera(VentaDetalleResponseDto data)
         {
-            var tipoComprobante = (data?.Serie != null && data.Serie.StartsWith("B"))
+            var tipoComprobante = (data?.Serie != null && data.Serie.StartsWith("N"))
+    ? "DOCUMENTO INTERNO"
+    : (data?.Serie != null && data.Serie.StartsWith("B"))
     ? "BOLETA ELECTRONICA"
     : "FACTURA ELECTRONICA";
 
@@ -1760,7 +1762,9 @@ body {{
 </table>
 
 <div style='border:1px solid black; padding:8px; font-size:11px; margin-top:5px;'>
-    Esta es una representación impresa de la {(data.Serie != null && data.Serie.StartsWith("B") ? "boleta" : "factura")} electrónica {data.Serie}-{data.Numero}. Puede verificarla utilizando su clave SOL.
+    {(data.Serie != null && data.Serie.StartsWith("N")
+        ? $"Este es un documento interno {data.Serie}-{data.Numero}, no tiene validez tributaria ante SUNAT."
+        : $"Esta es una representación impresa de la {(data.Serie != null && data.Serie.StartsWith("B") ? "boleta" : "factura")} electrónica {data.Serie}-{data.Numero}. Puede verificarla utilizando su clave SOL.")}
 </div>
 
 {htmlDetraccion}
@@ -1890,6 +1894,10 @@ body {{
 
         private string GenerarNotaCreditoCabecera(VentaDetalleResponseDto? data)
         {
+            var tituloNC = (data?.Serie != null && data.Serie.StartsWith("N"))
+                ? "DOCUMENTO INTERNO"
+                : "NOTA DE CRÉDITO ELECTRÓNICA";
+
             return $@"
 <style>
 .row-container {{ width: 100%; border-collapse: collapse; }}
@@ -1934,7 +1942,7 @@ body {{
         </td>
         <td style='width: 35%;'>
             <table class='factura-box'>
-                <tr><td class='linea factura-title'>NOTA DE CRÉDITO ELECTRÓNICA</td></tr>
+                <tr><td class='linea factura-title'>{tituloNC}</td></tr>
                 <tr><td class='linea factura-ruc'>RUC: 20501583732</td></tr>
                 <tr><td class='linea factura-numero'>{data?.Serie}-{data?.Numero}</td></tr>
             </table>
@@ -2068,7 +2076,9 @@ body {{
 </table>
 
 <div style='border:1px solid black; padding:8px; font-size:11px; margin-top:5px;'>
-    Esta es una representación impresa de la Nota de Crédito electrónica {data.Serie}-{data.Numero}. Puede verificarla utilizando su clave SOL.
+    {(data.Serie != null && data.Serie.StartsWith("N")
+        ? $"Este es un documento interno {data.Serie}-{data.Numero}, no tiene validez tributaria ante SUNAT."
+        : $"Esta es una representación impresa de la Nota de Crédito electrónica {data.Serie}-{data.Numero}. Puede verificarla utilizando su clave SOL.")}
 </div>
 
 <table style='width:100%; border-collapse:collapse; font-size:11px; margin-top:5px;'>
