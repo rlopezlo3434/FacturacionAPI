@@ -700,7 +700,10 @@ namespace FacturacionAPI.Controllers
             {
                 bool esNotaCredito = venta.TipoComprobante != null &&
                     venta.TipoComprobante.ToUpper().Contains("NOTA DE CREDITO");
-                int signo = esNotaCredito ? -1 : 1;
+                // 🔥 NC anulada en SUNAT (venta.EstadoSunat == "SI") no cuenta: va en 0.
+                // NC vigente: resta el monto real (signo -1).
+                bool ncAnulada = esNotaCredito && venta.EstadoSunat == "SI";
+                int signo = ncAnulada ? 0 : (esNotaCredito ? -1 : 1);
 
                 foreach (var detalle in venta.Detalles)
                 {
@@ -813,7 +816,10 @@ namespace FacturacionAPI.Controllers
             {
                 bool esNotaCredito = venta.TipoComprobante != null &&
                     venta.TipoComprobante.ToUpper().Contains("NOTA DE CREDITO");
-                int signo = esNotaCredito ? -1 : 1;
+                // 🔥 NC anulada en SUNAT (venta.EstadoSunat == "SI") no cuenta: va en 0.
+                // NC vigente: resta el monto real (signo -1).
+                bool ncAnulada = esNotaCredito && venta.EstadoSunat == "SI";
+                int signo = ncAnulada ? 0 : (esNotaCredito ? -1 : 1);
 
                 foreach (var detalle in venta.Detalles)
                 {

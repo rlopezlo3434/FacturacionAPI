@@ -713,11 +713,25 @@ namespace FacturacionAPI.Services
                 .AsNoTracking()
                 .ToListAsync();
 
+            // 🔥 IsAnnulled no distingue el motivo: puede venir de una baja directa (AnularVentaAsync,
+            // que encola en AnulacionDocumento para enviarse a SUNAT de madrugada) o de que se le
+            // generó una NC. Para el reporte MENSUAL solo cuenta como baja directa real (va en 0) si
+            // SUNAT ya confirmó el envío (EnviadoNubefact=true); si se quedó pendiente porque en su
+            // lugar se emitió una NC, el documento sigue vigente y debe mostrar su monto real para
+            // netear con la NC negativa.
+            var ventaIdsAnuladasDirecto = await _context.AnulacionDocumento
+                .Where(a => ventaIds.Contains(a.VentaId) && a.EnviadoNubefact)
+                .Select(a => a.VentaId)
+                .ToListAsync();
+            var anuladasDirectoSet = ventaIdsAnuladasDirecto.ToHashSet();
+
             // =============================
             // CONSTRUCCIÓN REPORTE
             // =============================
             var reporte = ventas.Select(v =>
             {
+                bool zerarPorBajaDirecta = v.IsAnnulled && anuladasDirectoSet.Contains(v.Id);
+
                 var detalles = new List<ReporteDetalleDto>();
 
                 foreach (var d in v.Detalles)
@@ -748,15 +762,15 @@ namespace FacturacionAPI.Services
                                 ValorUnitario = d.ValorUnitario,
                                 PrecioUnitario = d.PrecioUnitario,
 
-                                Subtotal = v.IsAnnulled
+                                Subtotal = zerarPorBajaDirecta
                                     ? 0
                                     : d.Subtotal / empleadosServicio.Count,
 
-                                Igv = v.IsAnnulled
+                                Igv = zerarPorBajaDirecta
                                     ? 0
                                     : d.Igv / empleadosServicio.Count,
 
-                                Total = v.IsAnnulled
+                                Total = zerarPorBajaDirecta
                                     ? 0
                                     : d.Total / empleadosServicio.Count,
 
@@ -782,9 +796,9 @@ namespace FacturacionAPI.Services
                             ValorUnitario = d.ValorUnitario,
                             PrecioUnitario = d.PrecioUnitario,
 
-                            Subtotal = v.IsAnnulled ? 0 : d.Subtotal,
-                            Igv = v.IsAnnulled ? 0 : d.Igv,
-                            Total = v.IsAnnulled ? 0 : d.Total,
+                            Subtotal = zerarPorBajaDirecta ? 0 : d.Subtotal,
+                            Igv = zerarPorBajaDirecta ? 0 : d.Igv,
+                            Total = zerarPorBajaDirecta ? 0 : d.Total,
 
                             Empleado = "SIN EMPLEADO"
                         });
@@ -841,11 +855,23 @@ namespace FacturacionAPI.Services
                 .AsNoTracking()
                 .ToListAsync();
 
+            // 🔥 IsAnnulled no distingue el motivo: puede venir de una baja directa (AnularVentaAsync,
+            // que encola en AnulacionDocumento para enviarse a SUNAT de madrugada) o de que se le
+            // generó una NC. Basta con que exista el registro en AnulacionDocumento (EnviadoNubefact
+            // true o false, ya que de todas formas se procesará) para contar como baja directa real.
+            var ventaIdsAnuladasDirecto = await _context.AnulacionDocumento
+                .Where(a => ventaIds.Contains(a.VentaId))
+                .Select(a => a.VentaId)
+                .ToListAsync();
+            var anuladasDirectoSet = ventaIdsAnuladasDirecto.ToHashSet();
+
             // =============================
             // CONSTRUCCIÓN REPORTE
             // =============================
             var reporte = ventas.Select(v =>
             {
+                bool zerarPorBajaDirecta = v.IsAnnulled && anuladasDirectoSet.Contains(v.Id);
+
                 var detalles = new List<ReporteDetalleDto>();
 
                 foreach (var d in v.Detalles)
@@ -877,15 +903,15 @@ namespace FacturacionAPI.Services
                                 ValorUnitario = d.ValorUnitario,
                                 PrecioUnitario = d.PrecioUnitario,
 
-                                Subtotal = v.IsAnnulled
+                                Subtotal = zerarPorBajaDirecta
                                     ? 0
                                     : d.Subtotal / empleadosServicio.Count,
 
-                                Igv = v.IsAnnulled
+                                Igv = zerarPorBajaDirecta
                                     ? 0
                                     : d.Igv / empleadosServicio.Count,
 
-                                Total = v.IsAnnulled
+                                Total = zerarPorBajaDirecta
                                     ? 0
                                     : d.Total / empleadosServicio.Count,
 
@@ -911,9 +937,9 @@ namespace FacturacionAPI.Services
                             ValorUnitario = d.ValorUnitario,
                             PrecioUnitario = d.PrecioUnitario,
 
-                            Subtotal = v.IsAnnulled ? 0 : d.Subtotal,
-                            Igv = v.IsAnnulled ? 0 : d.Igv,
-                            Total = v.IsAnnulled ? 0 : d.Total,
+                            Subtotal = zerarPorBajaDirecta ? 0 : d.Subtotal,
+                            Igv = zerarPorBajaDirecta ? 0 : d.Igv,
+                            Total = zerarPorBajaDirecta ? 0 : d.Total,
 
                             Empleado = "SIN EMPLEADO"
                         });
