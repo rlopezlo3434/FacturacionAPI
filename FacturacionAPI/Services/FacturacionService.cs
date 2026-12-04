@@ -959,6 +959,7 @@ namespace FacturacionAPI.Services
                    Total = v.Total,
                    Moneda = v.Moneda,
                    Fecha = v.FechaEmision.ToString("dd/MM/yyyy HH:mm"),
+                   FechaEmisionIso = v.FechaEmision,
                    LinkPdf = v.EnlacePdf, // Campo devuelto por Nubefact (guárdalo al registrar)
                    LinkCdr = v.EnlaceCdr,
                    LinkXml = v.EnlaceXml,

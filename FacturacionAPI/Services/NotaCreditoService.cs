@@ -20,14 +20,11 @@ namespace FacturacionAPI.Services
         }
 
         /// <summary>
-        /// Genera la Nota de Crédito: crea la Venta de inmediato (visible y con PDF propio
-        /// disponible al instante, sin esperar la confirmación real de SUNAT) y decide cómo
-        /// se envía a Nubefact según el tipo de documento original:
-        /// - Factura: se envía a Nubefact en el acto (no espera el job de las 3am).
-        /// - Boleta: queda encolada y se envía al día siguiente (SUNAT la recibe de noche),
-        ///   procesada por el job diario de las 3am.
-        /// En ambos casos el documento ya es visible para el usuario desde el momento en que
-        /// se llama este método.
+        /// Genera la Nota de Crédito de forma directa: crea la Venta y la envía a Nubefact
+        /// en el acto, sin encolar nada. Solo se permite una vez transcurrido 1 día desde la
+        /// emisión del comprobante original (el front habilita el botón bajo esa misma regla,
+        /// pero se valida también aquí). Si el envío a Nubefact falla, se revierte todo
+        /// (no queda NC huérfana ni la venta original queda anulada).
         /// </summary>
         public async Task<(bool Success, string Message, int PendienteId, int? NcVentaId)>
             EncolarNotaCreditoAsync(int ventaOriginalId, string? reemplazadoPor = null)
@@ -46,15 +43,18 @@ namespace FacturacionAPI.Services
             if (venta.EstablishmentId == null)
                 return (false, "La venta no tiene establecimiento.", 0, null);
 
-            // Verificar que no exista ya una NC pendiente o enviada para esta venta
-            var yaExiste = await _context.DocumentosPendientesEnvio
-                .AnyAsync(d =>
-                    d.VentaOriginalId == ventaOriginalId &&
-                    d.TipoDocumento == "NOTA_CREDITO" &&
-                    d.Estado != "ERROR");
+            if (venta.FechaEmision.AddDays(1) > DateTime.Now)
+                return (false, "La Nota de Crédito solo puede generarse después de 1 día de emitido el comprobante.", 0, null);
+
+            // Verificar que no exista ya una NC para esta venta
+            var yaExiste = await _context.Ventas
+                .AnyAsync(v =>
+                    v.TipoComprobante == "NOTA DE CREDITO" &&
+                    v.DocumentoRefSerie == venta.Serie &&
+                    v.DocumentoRefNumero == venta.Numero);
 
             if (yaExiste)
-                return (false, "Ya existe una Nota de Crédito pendiente o enviada para esta venta.", 0, null);
+                return (false, "Ya existe una Nota de Crédito para esta venta.", 0, null);
 
             bool esFactura = venta.TipoComprobante.ToUpper().Contains("FACTURA");
             var establishment = venta.Establishment;
@@ -72,7 +72,6 @@ namespace FacturacionAPI.Services
                 ? "ANULACION DE OPERACION"
                 : $"SE REMPLAZO POR {(reemplazadoPor.StartsWith("F", StringComparison.OrdinalIgnoreCase) ? "FACTURA" : "BOLETA")} {reemplazadoPor.ToUpper()}";
 
-            // 🔥 La NC se crea (y queda visible) de inmediato, sea cual sea el camino de envío.
             var ncVenta = new Venta
             {
                 TipoComprobante = "NOTA DE CREDITO",
@@ -111,56 +110,24 @@ namespace FacturacionAPI.Services
             };
 
             _context.Ventas.Add(ncVenta);
-
-            // Boleta: se envía mañana (SUNAT la recibe de noche). Factura: intento inmediato.
-            var fechaProgramada = esFactura
-                ? DateTime.Now
-                : DateTime.Today.AddDays(1).AddHours(10);
-
-            var pendiente = new DocumentoPendienteEnvio
-            {
-                TipoDocumento = "NOTA_CREDITO",
-                VentaOriginalId = ventaOriginalId,
-                ReemplazadoPor = reemplazadoPor,
-                FechaProgramada = fechaProgramada,
-                Estado = "PENDIENTE",
-                EstablishmentId = establishment.Id,
-                CreatedAt = DateTime.Now
-            };
-
-            _context.DocumentosPendientesEnvio.Add(pendiente);
-
-            // Marcar la venta original como anulada desde ya
             venta.IsAnnulled = true;
 
             await _context.SaveChangesAsync();
 
-            // Vincular el pendiente con la NC recién creada, para que el envío (inmediato o
-            // vía job) actualice esta misma Venta en vez de crear una nueva.
-            pendiente.NcVentaId = ncVenta.Id;
-            await _context.SaveChangesAsync();
+            var (ok, error, _) = await EnviarNotaCreditoDirectaANubefactAsync(venta, ncVenta, reemplazadoPor);
 
-            if (esFactura)
+            if (!ok)
             {
-                var (ok, error, _) = await EnviarNotaCreditoANubefactAsync(pendiente);
-
-                pendiente.Intentos++;
-                if (ok)
-                {
-                    pendiente.Estado = "ENVIADO";
-                    pendiente.EnviadoAt = DateTime.Now;
-                }
-                else
-                {
-                    pendiente.Estado = pendiente.Intentos >= 3 ? "ERROR" : "PENDIENTE";
-                    pendiente.MensajeError = error;
-                }
+                // Revertir: no dejar NC huérfana ni la venta original marcada como anulada.
+                _context.Ventas.Remove(ncVenta);
+                venta.IsAnnulled = false;
                 await _context.SaveChangesAsync();
+                return (false, $"No se pudo generar la Nota de Crédito en Nubefact: {error}", 0, null);
             }
 
             return (true,
                 $"Nota de Crédito {ncVenta.Serie}-{ncVenta.Numero} generada correctamente.",
-                pendiente.Id,
+                0,
                 ncVenta.Id);
         }
 
@@ -254,7 +221,82 @@ namespace FacturacionAPI.Services
                 .ToListAsync();
         }
 
-        // ─── Envío real a Nubefact (llamado por EnvioDocumentosPendientesService) ───
+        // ─── Envío directo a Nubefact (flujo actual: sin encolar) ───
+
+        private async Task<(bool Success, string? Error, int? NcVentaId)>
+            EnviarNotaCreditoDirectaANubefactAsync(Venta ventaOriginal, Venta ncVenta, string? reemplazadoPor)
+        {
+            var establishment = ventaOriginal.Establishment;
+            bool esFactura = ventaOriginal.TipoComprobante.ToUpper().Contains("FACTURA");
+
+            string motivo = string.IsNullOrWhiteSpace(reemplazadoPor)
+                ? "ANULACION DE OPERACION"
+                : $"SE REMPLAZO POR {(reemplazadoPor.StartsWith("F", StringComparison.OrdinalIgnoreCase) ? "FACTURA" : "BOLETA")} {reemplazadoPor.ToUpper()}";
+
+            decimal totalGravada = ventaOriginal.TotalGravada;
+            decimal totalIgv = ventaOriginal.TotalIgv;
+            decimal totalNC = ventaOriginal.Total;
+
+            var itemsNC = new[]
+            {
+                new
+                {
+                    unidad_de_medida = "NIU",
+                    codigo = "NC",
+                    descripcion = $"ANULACIÓN {ventaOriginal.Serie}-{ventaOriginal.Numero}",
+                    cantidad = 1,
+                    valor_unitario = totalGravada,
+                    precio_unitario = totalNC,
+                    subtotal = totalGravada,
+                    tipo_de_igv = 1,
+                    igv = totalIgv,
+                    total = totalNC,
+                    anticipo_regularizacion = false
+                }
+            };
+
+            int tipoDocCliente = FacturacionService.DeterminarTipoDocumento(ventaOriginal.ClienteDocumento);
+
+            decimal? tipoCambio = ventaOriginal.Moneda == "USD"
+                ? await _facturacionService.GetTipoCambioSunatAsync()
+                : (decimal?)null;
+
+            var payload = new
+            {
+                operacion = "generar_comprobante",
+                tipo_de_comprobante = 3,
+                serie = ncVenta.Serie,
+                numero = ncVenta.Numero,
+                sunat_transaction = 1,
+                tipo_de_nota_de_credito = 1,
+                motivo,
+                codigo_unico = Guid.NewGuid().ToString(),
+                fecha_de_emision = DateTime.Now.ToString("dd-MM-yyyy"),
+                cliente_tipo_de_documento = tipoDocCliente,
+                cliente_numero_de_documento = ventaOriginal.ClienteDocumento,
+                cliente_denominacion = ventaOriginal.ClienteNombre,
+                cliente_direccion = ventaOriginal.Direccion ?? "",
+                documento_que_se_modifica_tipo = esFactura ? 1 : 2,
+                documento_que_se_modifica_serie = ventaOriginal.Serie,
+                documento_que_se_modifica_numero = ventaOriginal.Numero,
+                total_gravada = totalGravada,
+                total_igv = totalIgv,
+                total = totalNC,
+                porcentaje_de_igv = 18.00,
+                cancelado = true,
+                enviar_automaticamente_a_la_sunat = true,
+                enviar_automaticamente_al_cliente_por_correo = false,
+                moneda = ventaOriginal.Moneda == "USD" ? 2 : 1,
+                tipo_de_cambio = tipoCambio,
+                items = itemsNC
+            };
+
+            return await EnviarPayloadAsync(
+                establishment, payload, ncVenta.Serie, ncVenta.Numero, motivo, ventaOriginal,
+                totalGravada, totalIgv, totalNC, ncVenta);
+        }
+
+        // ─── Envío real a Nubefact (llamado por EnvioDocumentosPendientesService, flujo legado) ───
 
         internal async Task<(bool Success, string? Error, int? NcVentaId)>
             EnviarNotaCreditoANubefactAsync(DocumentoPendienteEnvio pendiente)

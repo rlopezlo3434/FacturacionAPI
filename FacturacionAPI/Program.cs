@@ -85,6 +85,7 @@ builder.Services.AddScoped<ProveedorService>();
 builder.Services.AddScoped<CompraService>();
 //builder.Services.AddHostedService<AnulacionNubefactJob>();
 builder.Services.AddHostedService<EnvioPendientesDailyJob>();
+builder.Services.AddHostedService<EnvioPendientesDailyJob4Am>();
 
 var app = builder.Build();
 
