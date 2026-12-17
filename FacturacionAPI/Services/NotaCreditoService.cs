@@ -31,7 +31,15 @@ namespace FacturacionAPI.Services
         ///   El prefijo (F/B) determina el texto del motivo. Si no se envía, el motivo es
         ///   simplemente "ANULACION DE LA OPERACION".
         /// </param>
-        public async Task<object> GenerarNotaCreditoAsync(int ventaOriginalId, string? reemplazadoPor)
+        public Task<object> GenerarNotaCreditoAsync(int ventaOriginalId, string? reemplazadoPor)
+            => GenerarNotaCreditoAsync(ventaOriginalId, reemplazadoPor, DateTime.Now);
+
+        /// <summary>
+        /// Igual que <see cref="GenerarNotaCreditoAsync(int, string?)"/> pero permitiendo indicar
+        /// manualmente la fecha de emisión de la NC (tanto la que se envía a Nubefact como la que
+        /// queda guardada en la Venta).
+        /// </summary>
+        public async Task<object> GenerarNotaCreditoAsync(int ventaOriginalId, string? reemplazadoPor, DateTime fechaEmision)
         {
             var ventaOriginal = await _context.Ventas
                 .Include(v => v.Detalles)
@@ -115,7 +123,7 @@ namespace FacturacionAPI.Services
                 ["cliente_numero_de_documento"]            = ventaOriginal.ClienteDocumento ?? "",
                 ["cliente_denominacion"]                   = ventaOriginal.ClienteNombre ?? "",
                 ["cliente_direccion"]                      = "",
-                ["fecha_de_emision"]                       = DateTime.Now.ToString("dd-MM-yyyy"),
+                ["fecha_de_emision"]                       = fechaEmision.ToString("dd-MM-yyyy"),
                 ["moneda"]                                 = 1,
                 ["porcentaje_de_igv"]                      = IGV_PERCENT,
                 ["total_gravada"]                          = totalGravadaNC,
@@ -158,7 +166,7 @@ namespace FacturacionAPI.Services
                 Observaciones    = motivo,
                 CodigoHash       = nubefactResp.TryGetProperty("codigo_hash", out var hash) ? hash.GetString() : null,
                 EnlacePdf        = nubefactResp.TryGetProperty("enlace_del_pdf", out var pdf)  ? pdf.GetString()  : null,
-                FechaEmision     = DateTime.Now,
+                FechaEmision     = fechaEmision,
                 MetodoPago       = ventaOriginal.MetodoPago,
                 EstablishmentId  = ventaOriginal.EstablishmentId,
                 Detalles = ventaOriginal.Detalles.Select(d => new VentaDetalle
