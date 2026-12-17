@@ -429,7 +429,7 @@ namespace FacturacionAPI.Services
             // Nubefact anulación usa operacion = "anular_comprobante"
             var payload = new
             {
-                operacion = "anular_comprobante",
+                operacion = "generar_anulacion",
                 tipo_de_comprobante = ventaOriginal.TipoComprobante.ToUpper().Contains("FACTURA") ? 1 : 2,
                 serie = ventaOriginal.Serie,
                 numero = ventaOriginal.Numero,

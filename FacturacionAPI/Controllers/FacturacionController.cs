@@ -504,6 +504,17 @@ namespace FacturacionAPI.Controllers
                 .OrderByDescending(v => v.FechaEmision)
                 .ToListAsync();
 
+            // Documentos con Nota de Crédito: siguen vigentes ante SUNAT (la NC es la que anula el efecto),
+            // aunque IsAnnulled esté en true para bloquear nuevas anulaciones/NC en el sistema.
+            var documentosConNC = (await _context.Ventas
+                .Where(v => v.EstablishmentId == establishmentId
+                    && v.TipoComprobante == "NOTA DE CREDITO"
+                    && v.DocumentoRefSerie != null)
+                .Select(v => new { v.DocumentoRefSerie, v.DocumentoRefNumero })
+                .ToListAsync())
+                .Select(x => $"{x.DocumentoRefSerie}-{x.DocumentoRefNumero}")
+                .ToHashSet();
+
             using var package = new ExcelPackage();
             var ws = package.Workbook.Worksheets.Add("Documentos Emitidos");
 
@@ -551,7 +562,9 @@ namespace FacturacionAPI.Controllers
                     ? $"{v.DocumentoRefSerie}-{v.DocumentoRefNumero}"
                     : "";
                 ws.Cells[row, 18].Value = v.Observaciones;
-                ws.Cells[row, 19].Value = v.IsAnnulled ? "Anulado" : "Vigente";
+                ws.Cells[row, 19].Value = v.IsAnnulled && !documentosConNC.Contains($"{v.Serie}-{v.Numero}")
+                    ? "Anulado"
+                    : "Vigente";
                 ws.Cells[row, 20].Value = v.Marca;
                 ws.Cells[row, 21].Value = v.Modelo;
                 ws.Cells[row, 22].Value = v.Anio;
